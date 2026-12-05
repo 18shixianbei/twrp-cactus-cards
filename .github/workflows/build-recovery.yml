@@ -101,7 +101,7 @@ jobs:
 
       - name: Apply the rounded-row-card patch
         run: |
-          cd ~/twrp/bootable/recovery
+          cd "$TWRP_ROOT/bootable/recovery"
           patch -p1 --verbose < "$GITHUB_WORKSPACE/twrp-scrolllist-cards.patch"
           # Fail loudly if the patch silently did not land.
           grep -q "DrawRowCard" gui/scrolllist.cpp
