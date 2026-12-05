@@ -1,0 +1,162 @@
+--- a/gui/objects.hpp
++++ b/gui/objects.hpp
+@@ -497,6 +497,22 @@
+ 	// render a standard-layout list item with optional icon and text
+ 	void RenderStdItem(int yPos, bool selected, ImageResource* icon, const char* text, int iconAndTextH = 0);
+ 
++	// Draw a rounded rectangle in the current gr_color, used for per-row cards.
++	// TWRP's minui only offers axis-aligned fills, so the rounding is composed
++	// from one full fill plus a per-row inset fill, which is enough to read as
++	// a rounded card at recovery's densities.
++	void DrawRowCard(int x, int y, int w, int h);
++
++	// Per-row card support. A theme opts in with:
++	//   <card color="#RRGGBBAA"/>          row card fill
++	//   <rowgap height="N"/>               vertical gap between rows
++	//   <cornerradius value="N"/>          corner radius
++	bool hasRowCard;
++	COLOR mRowCardColor;
++	int mRowGap;
++	int mRowCornerRadius;
++
+ protected:
+ 	COLOR mHighlightColor;
+ 	bool hasHighlightColor;
+--- a/gui/scrolllist.cpp
++++ b/gui/scrolllist.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <string.h>
++#include <cmath>
+ 
+ extern "C" {
+ #include "../twcommon.h"
+@@ -44,6 +44,10 @@
+ 	ConvertStrToColor("white", &mFastScrollRectColor);
+ 	hasHighlightColor = false;
+ 	allowSelection = true;
+ 	selectedItem = NO_ITEM;
++	hasRowCard = false;
++	mRowGap = 0;
++	mRowCornerRadius = 0;
++	ConvertStrToColor("black", &mRowCardColor);
+ 
+ 	// Load header text
+ 	// note: node can be NULL for the emergency console
+@@ -80,6 +84,21 @@
+ 		mBackgroundColor = LoadAttrColor(child, "color");
+ 	}
+ 
++	// Per-row card (YARP-style rows). Absent in a stock theme, in which case
++	// hasRowCard stays false and nothing below changes.
++	child = FindNode(node, "card");
++	if (child)
++	{
++		mRowCardColor = LoadAttrColor(child, "color");
++		hasRowCard = true;
++	}
++
++	child = FindNode(node, "rowgap");
++	if (child)
++		mRowGap = LoadAttrIntScaleY(child, "height");
++
++	child = FindNode(node, "cornerradius");
++	if (child)
++		mRowCornerRadius = LoadAttrIntScaleY(child, "value");
++
+ 	// Load the placement
+ 	LoadPlacement(FindNode(node, "placement"), &mRenderX, &mRenderY, &mRenderW, &mRenderH);
+ 	SetActionPos(mRenderX, mRenderY, mRenderW, mRenderH);
+@@ -215,6 +234,10 @@
+ 	// This tells us how many full lines we can actually render
+ 	size_t lines = GetDisplayItemCount();
+ 
++	// Rows are taller when a gap is set, so fewer fit on screen.
++	if (mRowGap > 0)
++		lines = (size_t)((mRenderH - mHeaderH) / (actualItemHeight + mRowGap));
++
+ 	size_t listSize = GetItemCount();
+ 	int listW = mRenderW; // this is only used for the separators - the list items are rendered in the full width of the list
+ 
+@@ -236,15 +259,23 @@
+ 	int yPos = mRenderY + mHeaderH + y_offset;
+ 
+ 	// render all visible items
+ 	for (size_t line = 0; line < lines; line++)
+ 	{
+ 		size_t itemindex = line + firstDisplayedItem;
+ 		if (itemindex >= listSize)
+ 			break;
+ 
++		// Card first, so the icon and text sit on top of it.
++		if (hasRowCard)
++			DrawRowCard(mRenderX, yPos, mRenderW, actualItemHeight);
++
+ 		RenderItem(itemindex, yPos, itemindex == selectedItem);
+ 
+-		// Add the separator
+-		gr_color(mSeparatorColor.red, mSeparatorColor.green, mSeparatorColor.blue, mSeparatorColor.alpha);
+-		gr_fill(mRenderX, yPos + actualItemHeight - mSeparatorH, listW, mSeparatorH);
++		// Add the separator (skipped when rows are cards: a card already
++		// separates itself from the next one by its gap).
++		if (!hasRowCard)
++		{
++			gr_color(mSeparatorColor.red, mSeparatorColor.green, mSeparatorColor.blue, mSeparatorColor.alpha);
++			gr_fill(mRenderX, yPos + actualItemHeight - mSeparatorH, listW, mSeparatorH);
++		}
+ 
+ 		// Move the yPos
+-		yPos += actualItemHeight;
++		yPos += actualItemHeight + mRowGap;
+ 	}
+@@ -315,6 +346,34 @@
+ 
+ void GUIScrollList::RenderItem(size_t itemindex __unused, int yPos, bool selected)
+ {
+ 	RenderStdItem(yPos, selected, NULL, "implement RenderItem!");
+ }
+ 
++// A rectangle with its four corners rounded off. minui offers only
++// axis-aligned fills, so each corner is built from one-pixel rows whose
++// inset follows the circle equation; at recovery's row heights this is
++// visually identical to an arc and costs a few dozen fills per row.
++void GUIScrollList::DrawRowCard(int x, int y, int w, int h)
++{
++	if (!hasRowCard || w <= 0 || h <= 0)
++		return;
++
++	COLOR c = mRowCardColor;
++	gr_color(c.red, c.green, c.blue, c.alpha);
++
++	int r = mRowCornerRadius;
++	if (r > h / 2)
++		r = h / 2;
++	if (r > w / 2)
++		r = w / 2;
++
++	if (r <= 0)
++	{
++		gr_fill(x, y, w, h);
++		return;
++	}
++
++	gr_fill(x, y + r, w, h - 2 * r);
++
++	for (int i = 0; i < r; i++)
++	{
++		int dy = r - i;
++		int inset = r - (int)std::sqrt((double)(r * r - dy * dy));
++		if (inset < 0)
++			inset = 0;
++		if (inset * 2 >= w)
++			continue;
++
++		gr_fill(x + inset, y + i, w - 2 * inset, 1);
++		gr_fill(x + inset, y + h - 1 - i, w - 2 * inset, 1);
++	}
++}
++
+ int GUIScrollList::Update(void)
+ {
+ 	if (!isConditionTrue())
+ 		return 0;

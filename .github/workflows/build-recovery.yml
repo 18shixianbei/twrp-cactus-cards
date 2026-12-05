@@ -1,0 +1,93 @@
+name: Build TWRP with rounded row cards
+
+# Builds a recovery image for Redmi 6A (cactus) with the per-row card patch
+# applied, so the theme can draw YARP-style rounded list rows.
+#
+# GitHub-hosted runners have the ~50 GB disk and the toolchain that this
+# cannot be done on the phone itself (no compiler, 17 GB free, ARM64 host).
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_url:
+        description: TWRP manifest
+        default: https://github.com/TeamWin/platform_manifest_twrp_aosp
+      manifest_branch:
+        description: TWRP branch (android-9.0 = 3.7.0_9, what the device runs)
+        default: android-9.0
+      device_tree:
+        description: Device tree repo
+        default: https://github.com/TeamWin/android_device_xiaomi_cactus
+      device_branch:
+        description: Device tree branch
+        default: android-9.0
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 4096
+          swap-size-mb: 8192
+          remove-dotnet: true
+          remove-android: true
+          remove-haskell: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git-core gnupg flex bison build-essential zip curl zlib1g-dev \
+            gcc-multilib g++-multilib libc6-dev-i386 lib32ncurses5-dev \
+            x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev \
+            libxml2-utils xsltproc unzip fontconfig python3 repo
+
+      - name: Configure git
+        run: |
+          git config --global user.name "twrp-builder"
+          git config --global user.email "builder@example.invalid"
+
+      - name: Sync TWRP source
+        run: |
+          mkdir -p ~/twrp && cd ~/twrp
+          repo init -u ${{ inputs.manifest_url }} -b ${{ inputs.manifest_branch }} --depth=1
+          repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
+
+      - name: Fetch device tree
+        run: |
+          cd ~/twrp
+          git clone --depth=1 -b ${{ inputs.device_branch }} \
+            ${{ inputs.device_tree }} device/xiaomi/cactus
+
+      - name: Apply the rounded-row-card patch
+        run: |
+          cd ~/twrp/bootable/recovery
+          patch -p1 --verbose < "$GITHUB_WORKSPACE/twrp-scrolllist-cards.patch"
+          # Fail loudly if the patch silently did not land.
+          grep -q "DrawRowCard" gui/scrolllist.cpp
+          grep -q "hasRowCard"  gui/objects.hpp
+
+      - name: Build recovery
+        run: |
+          cd ~/twrp
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          lunch omni_cactus-eng
+          mka recoveryimage -j$(nproc)
+
+      - name: Collect the image
+        run: |
+          mkdir -p out
+          cp ~/twrp/out/target/product/cactus/recovery.img out/recovery-cactus-cards.img
+          sha256sum out/recovery-cactus-cards.img > out/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovery-cactus-cards
+          path: out/
