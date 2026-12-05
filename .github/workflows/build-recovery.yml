@@ -45,7 +45,29 @@ jobs:
             git-core gnupg flex bison build-essential zip curl zlib1g-dev \
             gcc-multilib g++-multilib libc6-dev-i386 lib32ncurses5-dev \
             x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev \
-            libxml2-utils xsltproc unzip fontconfig python3 repo
+            libxml2-utils xsltproc unzip fontconfig python3
+
+      - name: Resolve inputs
+        run: |
+          # inputs.* is empty when a workflow_dispatch omits a field in some
+          # runner versions, so fall back to the documented defaults.
+          echo "MANIFEST_URL=${MANIFEST_URL:-https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni}" >> $GITHUB_ENV
+          echo "MANIFEST_BRANCH=${MANIFEST_BRANCH:-twrp-9.0}" >> $GITHUB_ENV
+          echo "DEVICE_TREE=${DEVICE_TREE:-https://github.com/TeamWin/android_device_xiaomi_cactus}" >> $GITHUB_ENV
+          echo "DEVICE_BRANCH=${DEVICE_BRANCH:-android-9.0}" >> $GITHUB_ENV
+        env:
+          MANIFEST_URL: ${{ inputs.manifest_url }}
+          MANIFEST_BRANCH: ${{ inputs.manifest_branch }}
+          DEVICE_TREE: ${{ inputs.device_tree }}
+          DEVICE_BRANCH: ${{ inputs.device_branch }}
+
+      - name: Install repo
+        run: |
+          mkdir -p ~/bin
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod +x ~/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+          ~/bin/repo --version
 
       - name: Configure git
         run: |
@@ -55,14 +77,13 @@ jobs:
       - name: Sync TWRP source
         run: |
           mkdir -p ~/twrp && cd ~/twrp
-          repo init -u ${{ inputs.manifest_url }} -b ${{ inputs.manifest_branch }} --depth=1
+          repo init -u "$MANIFEST_URL" -b "$MANIFEST_BRANCH" --depth=1
           repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
 
       - name: Fetch device tree
         run: |
           cd ~/twrp
-          git clone --depth=1 -b ${{ inputs.device_branch }} \
-            ${{ inputs.device_tree }} device/xiaomi/cactus
+          git clone --depth=1 -b "$DEVICE_BRANCH" "$DEVICE_TREE" device/xiaomi/cactus
 
       - name: Apply the rounded-row-card patch
         run: |
