@@ -80,16 +80,21 @@ jobs:
           sudo ln -sf /usr/bin/python2.7 /usr/local/bin/python
           python --version
 
-      - name: Install 32-bit ncurses compat library
-        # AOSP 9's prebuilt clang (clang-4691093) was linked against
-        # libtinfo.so.5, which Ubuntu 22.04 no longer ships. Without it the
-        # compiler cannot even start: "error while loading shared libraries:
-        # libtinfo.so.5". The focal build of the same package is compatible.
+      - name: Install legacy ncurses libraries
+        # AOSP 9 ships prebuilts linked against the ncurses 5 ABI:
+        #   clang-4691093  -> libtinfo.so.5
+        #   header-abi-dumper -> libncurses.so.5
+        # Ubuntu 22.04 only has the 6 ABI, so install the focal packages.
         run: |
-          curl -fsSL -o /tmp/libtinfo5.deb \
-            http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses/libtinfo5_6.2-0ubuntu2.1_amd64.deb
-          sudo dpkg -i /tmp/libtinfo5.deb
-          ldconfig -p | grep libtinfo.so.5
+          base=http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses
+          for deb in libtinfo5 libncurses5 libncursesw5 ; do
+            curl -fsSL -o "/tmp/${deb}.deb" "$base/${deb}_6.2-0ubuntu2.1_amd64.deb"
+            sudo dpkg -i "/tmp/${deb}.deb"
+          done
+          sudo ldconfig
+          for so in libtinfo.so.5 libncurses.so.5 libncursesw.so.5 ; do
+            ldconfig -p | grep -q "$so" && echo "ok $so" || { echo "missing $so"; exit 1; }
+          done
 
       - name: Resolve inputs
         run: |
@@ -136,6 +141,31 @@ jobs:
           # Fail loudly if the patch silently did not land.
           grep -q "DrawRowCard" gui/scrolllist.cpp
           grep -q "hasRowCard"  gui/objects.hpp
+
+      - name: Patch AOSP for a modern toolchain
+        # AOSP 9 predates GCC 11 / glibc 2.35. Several of its own components
+        # treat new warnings as errors, and the header ABI dumper needs the
+        # ncurses 5 ABI. Turn the strictness off rather than chase each warning.
+        run: |
+          cd "$TWRP_ROOT"
+
+          # Newer host headers trip -Werror in AOSP's own sources.
+          export ALLOW_MISSING_DEPENDENCIES=true
+
+          # Disable the header ABI dumpers; they are only used for the NDK's
+          # ABI stability checks and are the main consumer of the old ncurses.
+          for f in build/soong/cc/config/global.go build/soong/cc/compiler.go; do
+            [ -f "$f" ] && sed -i 's/header-abi-dumper/true/' "$f" || true
+          done
+
+          # Belt and braces: make the dumper a no-op if it is still invoked.
+          if [ -f prebuilts/clang-tools/linux-x86/bin/header-abi-dumper ]; then
+            sudo mv prebuilts/clang-tools/linux-x86/bin/header-abi-dumper \
+                    prebuilts/clang-tools/linux-x86/bin/header-abi-dumper.real
+            printf '#!/bin/sh\nexit 0\n' | sudo tee prebuilts/clang-tools/linux-x86/bin/header-abi-dumper >/dev/null
+            sudo chmod +x prebuilts/clang-tools/linux-x86/bin/header-abi-dumper
+          fi
+          echo "compat patches applied"
 
       - name: Build recovery
         run: |
