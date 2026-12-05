@@ -32,11 +32,22 @@ jobs:
       - name: Free disk space
         uses: easimon/maximize-build-space@master
         with:
+          # Grow the workspace volume, which is where the source will live.
+          # Without build-mount-path the extra space lands on / and a
+          # checkout under $HOME would not see it.
           root-reserve-mb: 4096
           swap-size-mb: 8192
+          build-mount-path: /mnt/build
           remove-dotnet: true
           remove-android: true
           remove-haskell: true
+          remove-codeql: true
+
+      - name: Use the enlarged volume
+        run: |
+          sudo mkdir -p /mnt/build
+          sudo chown -R "$(id -u):$(id -g)" /mnt/build
+          echo "TWRP_ROOT=/mnt/build/twrp" >> $GITHUB_ENV
 
       - name: Install build dependencies
         run: |
@@ -76,13 +87,13 @@ jobs:
 
       - name: Sync TWRP source
         run: |
-          mkdir -p ~/twrp && cd ~/twrp
+          mkdir -p "$TWRP_ROOT" && cd "$TWRP_ROOT"
           repo init -u "$MANIFEST_URL" -b "$MANIFEST_BRANCH" --depth=1
           repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
 
       - name: Fetch device tree
         run: |
-          cd ~/twrp
+          cd "$TWRP_ROOT"
           git clone --depth=1 -b "$DEVICE_BRANCH" "$DEVICE_TREE" device/xiaomi/cactus
 
       - name: Apply the rounded-row-card patch
@@ -95,7 +106,7 @@ jobs:
 
       - name: Build recovery
         run: |
-          cd ~/twrp
+          cd "$TWRP_ROOT"
           source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
@@ -105,7 +116,7 @@ jobs:
       - name: Collect the image
         run: |
           mkdir -p out
-          cp ~/twrp/out/target/product/cactus/recovery.img out/recovery-cactus-cards.img
+          cp "$TWRP_ROOT"/out/target/product/cactus/recovery.img out/recovery-cactus-cards.img
           sha256sum out/recovery-cactus-cards.img > out/SHA256SUMS
 
       - uses: actions/upload-artifact@v4
