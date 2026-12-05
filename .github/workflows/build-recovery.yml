@@ -11,10 +11,10 @@ on:
     inputs:
       manifest_url:
         description: TWRP manifest
-        default: https://github.com/TeamWin/platform_manifest_twrp_aosp
+        default: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni
       manifest_branch:
-        description: TWRP branch (android-9.0 = 3.7.0_9, what the device runs)
-        default: android-9.0
+        description: TWRP branch (twrp-9.0 = 3.7.0_9, what the device runs)
+        default: twrp-9.0
       device_tree:
         description: Device tree repo
         default: https://github.com/TeamWin/android_device_xiaomi_cactus
