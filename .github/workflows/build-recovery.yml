@@ -30,24 +30,24 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Free disk space
-        uses: easimon/maximize-build-space@master
-        with:
-          # Grow the workspace volume, which is where the source will live.
-          # Without build-mount-path the extra space lands on / and a
-          # checkout under $HOME would not see it.
-          root-reserve-mb: 4096
-          swap-size-mb: 8192
-          build-mount-path: /mnt/build
-          remove-dotnet: true
-          remove-android: true
-          remove-haskell: true
-          remove-codeql: true
-
-      - name: Use the enlarged volume
+        # Not using maximize-build-space: it removes large parts of the
+        # filesystem to free space, which breaks apt on later runners, and its
+        # build-mount-path handling conflicts with the /mnt mount we need.
+        # Deleting the big SDK/toolchain bundles by hand is enough for AOSP 9.
         run: |
-          sudo mkdir -p /mnt/build
-          sudo chown -R "$(id -u):$(id -g)" /mnt/build
-          echo "TWRP_ROOT=/mnt/build/twrp" >> $GITHUB_ENV
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+                      /usr/share/swift /usr/local/.ghcup || true
+          df -h
+
+      - name: Prepare build volume
+        # $RUNNER_TEMP sits on the runner's large volume and is writable, so
+        # the tree goes there rather than under $HOME (small) or /mnt (may be
+        # restricted). AOSP 9 needs ~60 GB including the build output.
+        run: |
+          mkdir -p "$RUNNER_TEMP/twrp"
+          echo "TWRP_ROOT=$RUNNER_TEMP/twrp" >> $GITHUB_ENV
+          df -h "$RUNNER_TEMP"
 
       - name: Install build dependencies
         run: |
